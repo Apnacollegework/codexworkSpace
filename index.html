@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>WA MVP API Console</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #0f172a;
+        --card: #111827;
+        --muted: #94a3b8;
+        --text: #e2e8f0;
+        --accent: #22c55e;
+        --danger: #ef4444;
+        --border: #334155;
+      }
+      body {
+        margin: 0;
+        font-family: Inter, system-ui, Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      .container {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 24px;
+      }
+      h1, h2, h3 { margin-top: 0; }
+      .subtitle { color: var(--muted); margin-bottom: 20px; }
+      .card {
+        background: color-mix(in oklab, var(--card) 85%, black);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px;
+        margin-bottom: 16px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 16px;
+      }
+      label { display: block; margin-bottom: 6px; font-size: 14px; color: var(--muted); }
+      input, textarea, button {
+        width: 100%;
+        box-sizing: border-box;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        padding: 10px;
+        margin-bottom: 10px;
+        background: #0b1220;
+        color: var(--text);
+      }
+      button {
+        background: #14532d;
+        border-color: #166534;
+        cursor: pointer;
+        font-weight: 600;
+      }
+      button.secondary { background: #1e293b; border-color: #475569; }
+      button.danger { background: #7f1d1d; border-color: #b91c1c; }
+      pre {
+        overflow: auto;
+        background: #020617;
+        border: 1px solid #1e293b;
+        border-radius: 8px;
+        padding: 12px;
+        min-height: 56px;
+      }
+      .steps { padding-left: 18px; line-height: 1.7; }
+      .token { word-break: break-all; font-size: 13px; color: #86efac; }
+      #qrImage { max-width: 260px; border-radius: 8px; display: none; margin-top: 8px; }
+      .status-badge { font-size: 13px; padding: 4px 8px; border-radius: 999px; border: 1px solid var(--border); display: inline-block; }
+      code { color: #86efac; }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>WA MVP API Console</h1>
+      <p class="subtitle">Single page to view API docs and run all WA MVP endpoints from one place.</p>
+
+      <div class="card">
+        <h2>Configuration</h2>
+        <label for="baseUrl">Base URL</label>
+        <input id="baseUrl" value="http://localhost:9090" />
+
+        <label for="tokenInput">Bearer Token (session token)</label>
+        <input id="tokenInput" placeholder="Will auto-fill after Create Session" />
+        <div>Current token: <span id="tokenPreview" class="token">(none)</span></div>
+      </div>
+
+      <div class="card">
+        <h2>Workflow</h2>
+        <ol class="steps">
+          <li>Create a session</li>
+          <li>Fetch QR and scan</li>
+          <li>Check status</li>
+          <li>Send a message</li>
+          <li>Receive messages (polling)</li>
+        </ol>
+      </div>
+
+      <div class="grid">
+        <div class="card">
+          <h3>1) Create Session <code>POST /sessions</code></h3>
+          <button id="createSessionBtn">Create Session</button>
+          <pre id="createSessionOut"></pre>
+        </div>
+
+        <div class="card">
+          <h3>List Sessions <code>GET /sessions</code></h3>
+          <button id="listSessionsBtn" class="secondary">List Sessions</button>
+          <pre id="listSessionsOut"></pre>
+        </div>
+
+        <div class="card">
+          <h3>2) Get QR <code>GET /session/qr</code></h3>
+          <button id="getQrBtn">Get QR</button>
+          <img id="qrImage" alt="Session QR" />
+          <pre id="getQrOut"></pre>
+        </div>
+
+        <div class="card">
+          <h3>3) Get Status <code>GET /session/status</code></h3>
+          <button id="getStatusBtn">Get Status</button>
+          <div class="status-badge" id="statusBadge">Unknown</div>
+          <pre id="getStatusOut"></pre>
+        </div>
+
+        <div class="card">
+          <h3>4) Send Message <code>POST /session/send</code></h3>
+          <label for="phone">Phone (without +)</label>
+          <input id="phone" placeholder="919999999999" />
+          <label for="message">Message</label>
+          <textarea id="message" rows="4" placeholder="hello"></textarea>
+          <button id="sendMessageBtn">Send Message</button>
+          <pre id="sendMessageOut"></pre>
+        </div>
+
+        <div class="card">
+          <h3>5) Receive Messages <code>GET /session/receive</code></h3>
+          <label for="limit">Optional limit</label>
+          <input id="limit" placeholder="50" />
+          <button id="receiveMessagesBtn" class="secondary">Receive Once</button>
+          <button id="togglePollBtn">Start Polling (5s)</button>
+          <button id="stopPollBtn" class="danger">Stop Polling</button>
+          <pre id="receiveMessagesOut"></pre>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const el = (id) => document.getElementById(id);
+      let pollTimer = null;
+
+      const baseUrlInput = el('baseUrl');
+      const tokenInput = el('tokenInput');
+      const tokenPreview = el('tokenPreview');
+
+      const loadToken = () => {
+        const saved = localStorage.getItem('wa_mvp_token') || '';
+        tokenInput.value = saved;
+        tokenPreview.textContent = saved || '(none)';
+      };
+
+      const saveToken = (token) => {
+        localStorage.setItem('wa_mvp_token', token || '');
+        tokenInput.value = token || '';
+        tokenPreview.textContent = token || '(none)';
+      };
+
+      tokenInput.addEventListener('input', (e) => saveToken(e.target.value.trim()));
+
+      const output = (id, data) => {
+        el(id).textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+      };
+
+      const headers = (authRequired = false) => {
+        const token = tokenInput.value.trim();
+        const h = { 'Content-Type': 'application/json' };
+        if (authRequired) {
+          if (!token) throw new Error('Missing Bearer token. Create a session first.');
+          h.Authorization = `Bearer ${token}`;
+        }
+        return h;
+      };
+
+      const api = async (path, options = {}) => {
+        const url = `${baseUrlInput.value.replace(/\/$/, '')}${path}`;
+        const res = await fetch(url, options);
+        const text = await res.text();
+        let payload;
+        try { payload = text ? JSON.parse(text) : {}; } catch { payload = text; }
+        if (!res.ok) throw new Error(`${res.status} ${res.statusText}: ${JSON.stringify(payload)}`);
+        return payload;
+      };
+
+      el('createSessionBtn').onclick = async () => {
+        try {
+          const data = await api('/sessions', { method: 'POST' });
+          if (data.token) saveToken(data.token);
+          output('createSessionOut', data);
+        } catch (err) { output('createSessionOut', err.message); }
+      };
+
+      el('listSessionsBtn').onclick = async () => {
+        try { output('listSessionsOut', await api('/sessions')); }
+        catch (err) { output('listSessionsOut', err.message); }
+      };
+
+      el('getQrBtn').onclick = async () => {
+        try {
+          const data = await api('/session/qr', { headers: headers(true) });
+          output('getQrOut', data);
+          if (data.qr) {
+            const img = el('qrImage');
+            img.src = data.qr;
+            img.style.display = 'block';
+          }
+        } catch (err) { output('getQrOut', err.message); }
+      };
+
+      el('getStatusBtn').onclick = async () => {
+        try {
+          const data = await api('/session/status', { headers: headers(true) });
+          output('getStatusOut', data);
+          const ok = data.logged_in && data.connected;
+          el('statusBadge').textContent = ok ? 'Logged in + Connected' : 'Not ready';
+          el('statusBadge').style.borderColor = ok ? '#16a34a' : '#ef4444';
+        } catch (err) { output('getStatusOut', err.message); }
+      };
+
+      el('sendMessageBtn').onclick = async () => {
+        try {
+          const payload = {
+            phone: el('phone').value.trim(),
+            message: el('message').value.trim(),
+          };
+          output('sendMessageOut', await api('/session/send', {
+            method: 'POST',
+            headers: headers(true),
+            body: JSON.stringify(payload),
+          }));
+        } catch (err) { output('sendMessageOut', err.message); }
+      };
+
+      const receiveMessages = async () => {
+        const limit = el('limit').value.trim();
+        const qs = limit ? `?limit=${encodeURIComponent(limit)}` : '';
+        return api(`/session/receive${qs}`, { headers: headers(true) });
+      };
+
+      el('receiveMessagesBtn').onclick = async () => {
+        try { output('receiveMessagesOut', await receiveMessages()); }
+        catch (err) { output('receiveMessagesOut', err.message); }
+      };
+
+      el('togglePollBtn').onclick = () => {
+        if (pollTimer) return;
+        pollTimer = setInterval(async () => {
+          try {
+            const data = await receiveMessages();
+            if (data?.messages?.length) output('receiveMessagesOut', data);
+          } catch (err) {
+            output('receiveMessagesOut', err.message);
+            clearInterval(pollTimer);
+            pollTimer = null;
+          }
+        }, 5000);
+        output('receiveMessagesOut', 'Polling started. Fetching every 5s...');
+      };
+
+      el('stopPollBtn').onclick = () => {
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = null;
+        output('receiveMessagesOut', 'Polling stopped.');
+      };
+
+      loadToken();
+    </script>
+  </body>
+</html>
